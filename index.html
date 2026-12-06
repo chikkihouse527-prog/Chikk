@@ -81,6 +81,27 @@
     .status-msg { font-size: 13px; margin-top: 10px; color: #b91c1c; }
     .status-ok { color: #15803d; }
 
+    textarea {
+      width: 100%; padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--border);
+      border-radius: 8px; font-size: 14px; resize: vertical; min-height: 80px;
+    }
+    .form-grid textarea { margin-bottom: 0; }
+    .full-row { grid-column: 1 / -1; }
+    button.edit { background: #2f5d8a; padding: 6px 10px; font-size: 12px; }
+    button.edit:hover { background: #244a6e; }
+    .actions { display: flex; gap: 6px; }
+    .desc { display: block; margin-top: 3px; font-size: 12px; color: var(--text-muted); max-width: 260px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .check-row { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+    .check-row input { width: auto; margin: 0; }
+    .check-row label { margin: 0; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(36,22,14,.55); display: flex;
+      align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+    .modal { background: var(--card-bg); border-radius: 14px; max-width: 560px; width: 100%;
+      max-height: 90vh; overflow: auto; padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,.3); }
+    .modal h3 { margin: 0 0 16px; }
+    .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+
     [hidden] { display: none !important; }
     input[type="file"] { background: #fff; padding: 7px 10px; }
     .thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: #eee; display: block; }
@@ -161,6 +182,10 @@
           <input type="file" id="image" accept="image/png,image/jpeg,image/webp" />
           <img id="image-preview" class="thumb img-preview" alt="Selected image preview" hidden />
         </div>
+        <div class="full-row">
+          <label for="description">Description</label>
+          <textarea id="description" maxlength="1000" placeholder="Short description shown to customers (ingredients, weight, taste...)"></textarea>
+        </div>
         <button type="submit" id="product-submit">Add Product</button>
       </form>
       <p id="product-status" class="status-msg status-ok"></p>
@@ -204,6 +229,56 @@
       </table>
     </div>
   </section>
+
+  <!-- 3. EDIT PRODUCT MODAL -->
+  <div id="edit-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-heading">
+      <h3 id="edit-heading">Edit Product</h3>
+      <form id="edit-form" class="form-grid">
+        <div>
+          <label for="e-title">Product Name</label>
+          <input type="text" id="e-title" required />
+        </div>
+        <div>
+          <label for="e-category">Category</label>
+          <input type="text" id="e-category" />
+        </div>
+        <div>
+          <label for="e-price">Price (₹)</label>
+          <input type="number" id="e-price" min="0" step="0.01" required />
+        </div>
+        <div>
+          <label for="e-stock">Stock Qty</label>
+          <input type="number" id="e-stock" min="0" required />
+        </div>
+        <div class="full-row">
+          <label for="e-description">Description</label>
+          <textarea id="e-description" maxlength="1000"></textarea>
+        </div>
+        <div class="full-row">
+          <label>Current Image</label>
+          <img id="e-current-img" class="thumb img-preview" alt="Current product image" hidden />
+          <span id="e-no-img" style="font-size:13px;color:var(--text-muted);">No image yet.</span>
+          <div class="check-row" id="e-remove-row" style="margin-top:8px;" hidden>
+            <input type="checkbox" id="e-remove-img" />
+            <label for="e-remove-img">Remove current image</label>
+          </div>
+          <label for="e-image" style="margin-top:8px;">Replace image (optional)</label>
+          <input type="file" id="e-image" accept="image/png,image/jpeg,image/webp" />
+          <img id="e-preview" class="thumb img-preview" alt="New image preview" hidden />
+        </div>
+        <div class="full-row check-row">
+          <input type="checkbox" id="e-active" />
+          <label for="e-active">Active (visible on storefront)</label>
+        </div>
+        <div class="full-row modal-actions">
+          <button type="button" class="secondary" id="e-cancel">Cancel</button>
+          <button type="submit" id="e-save">Save Changes</button>
+        </div>
+      </form>
+      <p id="edit-status" class="status-msg"></p>
+    </div>
+  </div>
 
   <script type="module">
     import { supabase } from './client.js';
@@ -263,6 +338,8 @@
       await supabase.storage.from(IMAGE_BUCKET).remove([path]);
     }
 
+    const productsById = new Map();
+
     function isAuthorizedAdmin(session) {
       return Boolean(
         session?.user?.email &&
@@ -282,18 +359,23 @@
           `<tr><td colspan="7" style="color:#b91c1c;">Error loading products: ${escapeHtml(prodErr.message)}</td></tr>`;
       } else if (products) {
         document.getElementById('metric-products').textContent = products.length;
+        productsById.clear();
+        products.forEach(p => productsById.set(String(p.id), p));
         document.getElementById('products-tbody').innerHTML = products.length
           ? products.map(p => `
               <tr>
                 <td>${p.image_url
                   ? `<img class="thumb" src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.title)}" loading="lazy" />`
                   : '<span style="color:var(--text-muted);">—</span>'}</td>
-                <td><strong>${escapeHtml(p.title)}</strong></td>
+                <td><strong>${escapeHtml(p.title)}</strong>${p.description ? `<span class="desc" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</span>` : ''}</td>
                 <td>${escapeHtml(p.category || '-')}</td>
                 <td>₹${Number(p.price || 0)}</td>
                 <td>${Number(p.stock ?? 0)}</td>
                 <td><span class="badge">${p.is_active ? 'Active' : 'Hidden'}</span></td>
-                <td><button class="danger" type="button" data-delete-id="${escapeHtml(p.id)}" data-image-url="${escapeHtml(p.image_url || '')}">Delete</button></td>
+                <td><div class="actions">
+                  <button class="edit" type="button" data-edit-id="${escapeHtml(p.id)}">Edit</button>
+                  <button class="danger" type="button" data-delete-id="${escapeHtml(p.id)}" data-image-url="${escapeHtml(p.image_url || '')}">Delete</button>
+                </div></td>
               </tr>
             `).join('')
           : '<tr><td colspan="7">No products yet. Add your first product above.</td></tr>';
@@ -429,6 +511,7 @@
           category: document.getElementById('category').value.trim() || null,
           price: Number(document.getElementById('price').value),
           stock: Number(document.getElementById('stock').value),
+          description: document.getElementById('description').value.trim() || null,
           image_url: uploaded ? uploaded.url : null,
           is_active: true
         }]);
@@ -437,7 +520,11 @@
         // Don't leave an orphaned photo behind if the product row failed to save.
         if (uploaded) { try { await removeProductImage(uploaded.url); } catch (_) {} }
         productStatus.style.color = '#b91c1c';
-        productStatus.textContent = 'Error: ' + (err && err.message ? err.message : err);
+        let msg = err && err.message ? err.message : String(err);
+        if (/description/i.test(msg) && /column/i.test(msg)) {
+          msg += ' — run in Supabase SQL editor: alter table products add column description text;';
+        }
+        productStatus.textContent = 'Error: ' + msg;
         submitBtn.disabled = false;
         return;
       }
@@ -452,6 +539,8 @@
 
     // Handle Delete Product
     document.getElementById('products-tbody').addEventListener('click', async (e) => {
+      const editBtn = e.target.closest('[data-edit-id]');
+      if (editBtn) { openEdit(editBtn.getAttribute('data-edit-id')); return; }
       const btn = e.target.closest('[data-delete-id]');
       if (!btn) return;
       if (!confirm('Delete this product from the storefront?')) return;
@@ -464,6 +553,111 @@
         return;
       }
       try { await removeProductImage(imageUrl); } catch (_) {}
+      await loadDashboardData();
+    });
+
+    // ---------- Edit product ----------
+    const editModal = document.getElementById('edit-modal');
+    const editForm = document.getElementById('edit-form');
+    const editStatus = document.getElementById('edit-status');
+    const eImage = document.getElementById('e-image');
+    const ePreview = document.getElementById('e-preview');
+    let editingId = null;
+
+    function openEdit(id) {
+      const p = productsById.get(String(id));
+      if (!p) return;
+      editingId = String(id);
+      document.getElementById('e-title').value = p.title || '';
+      document.getElementById('e-category').value = p.category || '';
+      document.getElementById('e-price').value = p.price ?? '';
+      document.getElementById('e-stock').value = p.stock ?? 0;
+      document.getElementById('e-description').value = p.description || '';
+      document.getElementById('e-active').checked = Boolean(p.is_active);
+      const cur = document.getElementById('e-current-img');
+      if (p.image_url) { cur.src = p.image_url; cur.hidden = false; }
+      else { cur.removeAttribute('src'); cur.hidden = true; }
+      document.getElementById('e-no-img').hidden = Boolean(p.image_url);
+      document.getElementById('e-remove-row').hidden = !p.image_url;
+      document.getElementById('e-remove-img').checked = false;
+      eImage.value = '';
+      ePreview.hidden = true; ePreview.removeAttribute('src');
+      editStatus.textContent = '';
+      document.getElementById('e-save').disabled = false;
+      editModal.hidden = false;
+      document.getElementById('e-title').focus();
+    }
+
+    function closeEdit() {
+      if (ePreview.dataset.url) { URL.revokeObjectURL(ePreview.dataset.url); delete ePreview.dataset.url; }
+      editModal.hidden = true;
+      editingId = null;
+    }
+
+    eImage.addEventListener('change', () => {
+      const file = eImage.files && eImage.files[0];
+      if (ePreview.dataset.url) { URL.revokeObjectURL(ePreview.dataset.url); delete ePreview.dataset.url; }
+      if (!file) { ePreview.hidden = true; ePreview.removeAttribute('src'); return; }
+      const url = URL.createObjectURL(file);
+      ePreview.dataset.url = url; ePreview.src = url; ePreview.hidden = false;
+      document.getElementById('e-remove-img').checked = false;
+    });
+
+    document.getElementById('e-cancel').addEventListener('click', closeEdit);
+    editModal.addEventListener('click', (e) => { if (e.target === editModal) closeEdit(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !editModal.hidden) closeEdit(); });
+
+    editForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const p = productsById.get(editingId);
+      if (!p) return;
+      const saveBtn = document.getElementById('e-save');
+      const file = eImage.files && eImage.files[0];
+      const removeOld = document.getElementById('e-remove-img').checked;
+
+      editStatus.style.color = '';
+      editStatus.textContent = file ? 'Uploading image...' : 'Saving...';
+      saveBtn.disabled = true;
+
+      let uploaded = null;
+      try {
+        if (file) uploaded = await uploadProductImage(file);
+
+        let newUrl = p.image_url || null;
+        if (uploaded) newUrl = uploaded.url;
+        else if (removeOld) newUrl = null;
+
+        editStatus.textContent = 'Saving...';
+        const { error } = await supabase.from('products').update({
+          title: document.getElementById('e-title').value.trim(),
+          category: document.getElementById('e-category').value.trim() || null,
+          price: Number(document.getElementById('e-price').value),
+          stock: Number(document.getElementById('e-stock').value),
+          description: document.getElementById('e-description').value.trim() || null,
+          is_active: document.getElementById('e-active').checked,
+          image_url: newUrl
+        }).eq('id', p.id);
+        if (error) throw error;
+
+        // Row saved: now it's safe to delete the old photo if it was replaced/removed.
+        if (p.image_url && newUrl !== p.image_url) {
+          try { await removeProductImage(p.image_url); } catch (_) {}
+        }
+      } catch (err) {
+        if (uploaded) { try { await removeProductImage(uploaded.url); } catch (_) {} }
+        editStatus.style.color = '#b91c1c';
+        let msg = err && err.message ? err.message : String(err);
+        if (/description/i.test(msg) && /column/i.test(msg)) {
+          msg += ' — run in Supabase SQL editor: alter table products add column description text;';
+        }
+        editStatus.textContent = 'Error: ' + msg;
+        saveBtn.disabled = false;
+        return;
+      }
+
+      closeEdit();
+      productStatus.style.color = '#15803d';
+      productStatus.textContent = 'Product updated!';
       await loadDashboardData();
     });
 
