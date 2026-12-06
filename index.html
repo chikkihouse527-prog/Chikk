@@ -191,6 +191,36 @@
       <p id="product-status" class="status-msg status-ok"></p>
     </div>
 
+    <!-- Storefront Banner -->
+    <div class="panel">
+      <h3>Storefront Banner</h3>
+      <form id="banner-form" class="form-grid">
+        <div class="full-row">
+          <label for="b-title">Banner Heading</label>
+          <input type="text" id="b-title" maxlength="150" placeholder="Authentic Handcrafted Chikki &amp; Traditional Sweets" />
+        </div>
+        <div class="full-row">
+          <label for="b-subtitle">Banner Text</label>
+          <textarea id="b-subtitle" maxlength="400" placeholder="Small-batch peanut, sesame, cashew..."></textarea>
+        </div>
+        <div class="full-row">
+          <label>Banner Background Image (optional)</label>
+          <img id="b-current-img" class="thumb img-preview" alt="Current banner image" style="width:160px;height:64px;" hidden />
+          <div class="check-row" id="b-remove-row" style="margin-top:8px;" hidden>
+            <input type="checkbox" id="b-remove-img" />
+            <label for="b-remove-img">Remove banner image (use the brown colour banner)</label>
+          </div>
+          <label for="b-image" style="margin-top:8px;">Upload new image</label>
+          <input type="file" id="b-image" accept="image/png,image/jpeg,image/webp" />
+          <img id="b-preview" class="thumb img-preview" alt="New banner preview" style="width:160px;height:64px;" hidden />
+        </div>
+        <div class="full-row modal-actions">
+          <button type="submit" id="b-save">Save Banner</button>
+        </div>
+      </form>
+      <p id="banner-status" class="status-msg status-ok"></p>
+    </div>
+
     <!-- Product Management Table -->
     <div class="panel">
       <h3>Products</h3>
@@ -339,6 +369,7 @@
     }
 
     const productsById = new Map();
+    let bannerSettings = null;
 
     function isAuthorizedAdmin(session) {
       return Boolean(
@@ -347,7 +378,27 @@
       );
     }
 
+    async function loadBanner() {
+      const st = document.getElementById('banner-status');
+      const { data, error } = await supabase.from('site_settings').select('*').eq('id', 1).maybeSingle();
+      if (error) {
+        st.style.color = '#b91c1c';
+        st.textContent = 'Could not load banner settings: ' + error.message +
+          ' — create the table first (SQL in the instructions).';
+        return;
+      }
+      bannerSettings = data || null;
+      document.getElementById('b-title').value = (data && data.hero_title) || '';
+      document.getElementById('b-subtitle').value = (data && data.hero_subtitle) || '';
+      const cur = document.getElementById('b-current-img');
+      const has = Boolean(data && data.hero_image_url);
+      if (has) { cur.src = data.hero_image_url; cur.hidden = false; } else { cur.removeAttribute('src'); cur.hidden = true; }
+      document.getElementById('b-remove-row').hidden = !has;
+      document.getElementById('b-remove-img').checked = false;
+    }
+
     async function loadDashboardData() {
+      loadBanner();
       // Fetch products
       const { data: products, error: prodErr } = await supabase
         .from('products')
@@ -554,6 +605,59 @@
       }
       try { await removeProductImage(imageUrl); } catch (_) {}
       await loadDashboardData();
+    });
+
+    // ---------- Storefront banner ----------
+    const bImage = document.getElementById('b-image');
+    const bPreview = document.getElementById('b-preview');
+    bImage.addEventListener('change', () => {
+      const file = bImage.files && bImage.files[0];
+      if (bPreview.dataset.url) { URL.revokeObjectURL(bPreview.dataset.url); delete bPreview.dataset.url; }
+      if (!file) { bPreview.hidden = true; bPreview.removeAttribute('src'); return; }
+      const url = URL.createObjectURL(file);
+      bPreview.dataset.url = url; bPreview.src = url; bPreview.hidden = false;
+      document.getElementById('b-remove-img').checked = false;
+    });
+
+    document.getElementById('banner-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const st = document.getElementById('banner-status');
+      const btn = document.getElementById('b-save');
+      const file = bImage.files && bImage.files[0];
+      const removeOld = document.getElementById('b-remove-img').checked;
+      const oldUrl = bannerSettings && bannerSettings.hero_image_url || null;
+
+      st.style.color = ''; st.textContent = file ? 'Uploading image...' : 'Saving...';
+      btn.disabled = true;
+
+      let uploaded = null;
+      try {
+        if (file) uploaded = await uploadProductImage(file);
+        let newUrl = oldUrl;
+        if (uploaded) newUrl = uploaded.url; else if (removeOld) newUrl = null;
+
+        st.textContent = 'Saving...';
+        const { error } = await supabase.from('site_settings').upsert({
+          id: 1,
+          hero_title: document.getElementById('b-title').value.trim() || null,
+          hero_subtitle: document.getElementById('b-subtitle').value.trim() || null,
+          hero_image_url: newUrl,
+          updated_at: new Date().toISOString()
+        });
+        if (error) throw error;
+        if (oldUrl && newUrl !== oldUrl) { try { await removeProductImage(oldUrl); } catch (_) {} }
+      } catch (err) {
+        if (uploaded) { try { await removeProductImage(uploaded.url); } catch (_) {} }
+        st.style.color = '#b91c1c';
+        st.textContent = 'Error: ' + (err && err.message ? err.message : err);
+        btn.disabled = false;
+        return;
+      }
+      bImage.value = ''; bImage.dispatchEvent(new Event('change'));
+      st.style.color = '#15803d';
+      st.textContent = 'Banner saved. Refresh the shop to see it.';
+      btn.disabled = false;
+      await loadBanner();
     });
 
     // ---------- Edit product ----------
