@@ -250,6 +250,7 @@
             <th>Name</th>
             <th>Email</th>
             <th>Phone</th>
+            <th>Delivery Address</th>
             <th>Amount</th>
             <th>Payment ID</th>
             <th>Payment Status</th>
@@ -440,7 +441,7 @@
 
       if (ordErr) {
         document.getElementById('orders-tbody').innerHTML =
-          `<tr><td colspan="7" style="color:#b91c1c;">Error loading orders: ${escapeHtml(ordErr.message)}</td></tr>`;
+          `<tr><td colspan="8" style="color:#b91c1c;">Error loading orders: ${escapeHtml(ordErr.message)}</td></tr>`;
       } else if (orders) {
         document.getElementById('metric-orders').textContent = orders.length;
 
@@ -459,13 +460,14 @@
                   <td>${escapeHtml(o.customer_name)}</td>
                   <td>${escapeHtml(o.email)}</td>
                   <td>${escapeHtml(o.phone || '-')}</td>
+                  <td style="min-width:180px;max-width:260px;white-space:normal;">${escapeHtml(o.delivery_address || '—')}</td>
                   <td><strong>₹${Number(o.total_amount || 0)}</strong></td>
                   <td class="mono">${escapeHtml(o.payment_id || '—')}</td>
                   <td><span class="${badgeClass}">${escapeHtml(payStatus.toUpperCase())}</span></td>
                 </tr>
               `;
             }).join('')
-          : '<tr><td colspan="7">No customer orders yet.</td></tr>';
+          : '<tr><td colspan="8">No customer orders yet.</td></tr>';
       }
     }
 
