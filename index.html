@@ -97,7 +97,9 @@
     .full-row { grid-column: 1 / -1; }
     button.edit { background: #2f5d8a; padding: 6px 10px; font-size: 12px; }
     button.edit:hover { background: #244a6e; }
-    .actions { display: flex; gap: 6px; }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .cat-products-row > td { background: #faf7f4; padding: 8px 12px 14px; }
+    .cat-products-row table { margin: 0; }
     .desc { display: block; margin-top: 3px; font-size: 12px; color: var(--text-muted); max-width: 260px;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .check-row { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
@@ -474,6 +476,7 @@
     let categories = [];
     let latestProducts = [];
     let editingCatId = null;
+    let expandedCatId = null;
     const catKey = (c) => String(c || '').trim().toLowerCase();
     const catTbody = document.getElementById('cat-tbody');
     const catStatus = document.getElementById('cat-status');
@@ -521,15 +524,30 @@
               <button type="button" class="secondary" data-cat-cancel="${id}">Cancel</button>
             </div></td></tr>`;
         }
-        return `<tr>
+        const open = String(c.id) === String(expandedCatId);
+        const main = `<tr>
           <td>${pic}</td>
           <td><strong>${escapeHtml(c.name)}</strong></td>
           <td>${count}</td>
           <td><div class="actions">
+            <button type="button" data-cat-addprod="${id}">+ Add product</button>
+            <button type="button" class="secondary" data-cat-toggle="${id}">${open ? 'Hide products' : 'View products'}</button>
             <button type="button" class="edit" data-cat-rename="${id}">Rename</button>
             <button type="button" class="secondary" data-cat-image="${id}">${c.image_url ? 'Change picture' : 'Add picture'}</button>
             <button type="button" class="danger" data-cat-delete="${id}">Delete</button>
           </div></td></tr>`;
+        if (!open) return main;
+        const inCat = latestProducts.filter(p => catKey(p.category) === catKey(c.name));
+        const list = inCat.length
+          ? '<table><tbody>' + inCat.map(p => `<tr>
+              <td style="width:56px;">${p.image_url ? `<img class="thumb" src="${escapeHtml(p.image_url)}" alt="" loading="lazy" />` : '<span style="color:var(--text-muted);">—</span>'}</td>
+              <td><strong>${escapeHtml(p.title)}</strong></td>
+              <td>₹${Number(p.price || 0)}</td>
+              <td>${stockBadge(p.stock)}</td>
+              <td><button type="button" class="edit" data-edit-id="${escapeHtml(p.id)}">Edit</button></td>
+            </tr>`).join('') + '</tbody></table>'
+          : '<em style="color:var(--text-muted);">No products in this category yet. Use "+ Add product".</em>';
+        return main + `<tr class="cat-products-row"><td colspan="4">${list}</td></tr>`;
       }).join('');
       const inp = catTbody.querySelector('.cat-edit-input');
       if (inp) { inp.focus(); inp.select(); }
@@ -678,6 +696,20 @@
       else if (b.dataset.catSave) { saveCategoryRename(b.dataset.catSave); }
       else if (b.dataset.catDelete) { deleteCategory(b.dataset.catDelete); }
       else if (b.dataset.catImage) { pictureCatId = b.dataset.catImage; catImageChange.click(); }
+      else if (b.dataset.catToggle) {
+        expandedCatId = String(expandedCatId) === b.dataset.catToggle ? null : b.dataset.catToggle;
+        renderCategoryTable();
+      }
+      else if (b.dataset.editId) { openEdit(b.dataset.editId); }
+      else if (b.dataset.catAddprod) {
+        const cat = categories.find(c => String(c.id) === b.dataset.catAddprod);
+        if (!cat) return;
+        setCategoryValue(document.getElementById('category'), cat.name);
+        productStatus.style.color = '#15803d';
+        productStatus.textContent = 'Adding a product to "' + cat.name + '" — fill in the details below.';
+        document.getElementById('product-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        document.getElementById('title').focus({ preventScroll: true });
+      }
     });
     catTbody.addEventListener('keydown', (e) => {
       if (!e.target.classList.contains('cat-edit-input')) return;
