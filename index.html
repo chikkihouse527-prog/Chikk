@@ -122,6 +122,8 @@
     .rank { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #f3ece6; font-weight: 700; font-size: 12px; }
     .bar { height: 8px; border-radius: 99px; background: var(--brown-main); min-width: 4px; }
     .items-cell { min-width: 160px; max-width: 240px; white-space: normal; font-size: 13px; }
+    .toast { position: fixed; right: 20px; bottom: 20px; background: var(--brown-main); color: #fff; padding: 12px 18px;
+      border-radius: 10px; font-size: 14px; font-weight: 600; z-index: 100; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
     .metric-card.warn strong { color: #b91c1c; }
 
     [hidden] { display: none !important; }
@@ -179,6 +181,7 @@
       <div class="metric-card"><span>Paid Revenue</span><strong id="metric-revenue">₹0.00</strong></div>
       <div class="metric-card warn"><span>Out of Stock</span><strong id="metric-out">0</strong></div>
       <div class="metric-card"><span>Low Stock (≤ 5)</span><strong id="metric-low">0</strong></div>
+      <div class="metric-card"><span>Total Weight Ordered</span><strong id="metric-weight">—</strong></div>
       <div class="metric-card"><span>Top Selling Product</span><strong id="metric-top" style="font-size:18px;">—</strong></div>
     </div>
 
@@ -221,6 +224,10 @@
         <div>
           <label for="mrp">M.R.P. (₹) <small>(optional, shown struck-through)</small></label>
           <input type="number" id="mrp" min="0" step="0.01" placeholder="150" />
+        </div>
+        <div>
+          <label for="weight">Pack Weight (grams)</label>
+          <input type="number" id="weight" min="0" step="1" placeholder="250" />
         </div>
         <div>
           <label for="stock">Stock Qty</label>
@@ -317,6 +324,7 @@
             <th>Phone</th>
             <th>Delivery Address</th>
             <th>Items</th>
+            <th>Total Weight</th>
             <th>Amount</th>
             <th>Payment ID</th>
             <th>Payment Status</th>
@@ -347,6 +355,10 @@
         <div>
           <label for="e-mrp">M.R.P. (₹) <small>(optional)</small></label>
           <input type="number" id="e-mrp" min="0" step="0.01" />
+        </div>
+        <div>
+          <label for="e-weight">Pack Weight (grams)</label>
+          <input type="number" id="e-weight" min="0" step="1" />
         </div>
         <div>
           <label for="e-stock">Stock Qty</label>
@@ -717,6 +729,20 @@
       if (e.key === 'Escape') { editingCatId = null; renderCategoryTable(); }
     });
 
+    function fmtWeight(g) {
+      const n = Number(g);
+      if (!n || n <= 0) return '';
+      return n >= 1000 ? (Math.round(n / 10) / 100) + ' kg' : n + ' g';
+    }
+
+    function adminToast(msg) {
+      const t = document.createElement('div');
+      t.className = 'toast'; t.textContent = msg;
+      document.body.appendChild(t);
+      setTimeout(() => t.remove(), 6000);
+    }
+    let lastOrderCount = null;
+
     const LOW_STOCK = 5;
     function stockBadge(stock) {
       const n = Number(stock ?? 0);
@@ -777,8 +803,8 @@
       note.textContent = 'Counted from orders placed through the shop after the sales-tracking update.';
     }
 
-    async function loadDashboardData() {
-      loadBanner();
+    async function loadDashboardData(opts = {}) {
+      if (!opts.quiet) loadBanner();
       // Fetch products
       const { data: products, error: prodErr } = await supabase
         .from('products')
@@ -802,7 +828,7 @@
                 <td>${p.image_url
                   ? `<img class="thumb" src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.title)}" loading="lazy" />`
                   : '<span style="color:var(--text-muted);">—</span>'}</td>
-                <td><strong>${escapeHtml(p.title)}</strong>${p.is_top_selling ? ' <span class="badge" style="background:#fef3c7;color:#92400e;">★ Top</span>' : ''}${p.description ? `<span class="desc" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</span>` : ''}</td>
+                <td><strong>${escapeHtml(p.title)}</strong>${p.weight_grams ? ` <small style="color:var(--text-muted);">· ${fmtWeight(p.weight_grams)}</small>` : ''}${p.is_top_selling ? ' <span class="badge" style="background:#fef3c7;color:#92400e;">★ Top</span>' : ''}${p.description ? `<span class="desc" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</span>` : ''}</td>
                 <td>${escapeHtml(p.category || '-')}</td>
                 <td>₹${Number(p.price || 0)}${Number(p.mrp) > Number(p.price) ? `<br><small style="color:var(--text-muted);text-decoration:line-through;">₹${Number(p.mrp)}</small>` : ''}</td>
                 <td>${stockBadge(p.stock)}</td>
@@ -818,11 +844,23 @@
 
       // Items per order (for the Items column)
       const itemsByOrder = new Map();
+      const weightByOrder = new Map();
+      let totalWeightSold = 0;
+      let weightKnown = false;
       {
-        const { data: oi } = await supabase.from('order_items').select('order_id, title, qty');
-        (oi || []).forEach(it => {
+        let r = await supabase.from('order_items').select('order_id, product_id, title, qty, unit_weight_grams');
+        if (r.error) r = await supabase.from('order_items').select('order_id, product_id, title, qty');
+        (r.data || []).forEach(it => {
           const k = String(it.order_id);
           (itemsByOrder.get(k) || itemsByOrder.set(k, []).get(k)).push(it.title + ' × ' + it.qty);
+          const prod = productsById.get(String(it.product_id));
+          const unit = it.unit_weight_grams ?? (prod ? prod.weight_grams : null);
+          const w = weightByOrder.get(k) || { grams: 0, missing: 0 };
+          if (unit != null && Number(unit) > 0) {
+            const g = Number(unit) * Number(it.qty || 0);
+            w.grams += g; totalWeightSold += g; weightKnown = true;
+          } else { w.missing++; }
+          weightByOrder.set(k, w);
         });
       }
 
@@ -834,9 +872,12 @@
 
       if (ordErr) {
         document.getElementById('orders-tbody').innerHTML =
-          `<tr><td colspan="8" style="color:#b91c1c;">Error loading orders: ${escapeHtml(ordErr.message)}</td></tr>`;
+          `<tr><td colspan="10" style="color:#b91c1c;">Error loading orders: ${escapeHtml(ordErr.message)}</td></tr>`;
       } else if (orders) {
         document.getElementById('metric-orders').textContent = orders.length;
+        document.getElementById('metric-weight').textContent = weightKnown ? fmtWeight(totalWeightSold) : '—';
+        if (lastOrderCount !== null && orders.length > lastOrderCount) adminToast('New order received! (' + (orders.length - lastOrderCount) + ')');
+        lastOrderCount = orders.length;
 
         const paidRevenue = orders
           .filter(o => (o.payment_status || o.status || '').toLowerCase() === 'paid')
@@ -855,13 +896,14 @@
                   <td>${escapeHtml(o.phone || '-')}</td>
                   <td style="min-width:180px;max-width:260px;white-space:normal;">${escapeHtml(o.delivery_address || '—')}</td>
                   <td class="items-cell">${escapeHtml((itemsByOrder.get(String(o.id)) || []).join(', ') || '—')}</td>
+                  <td>${(() => { const w = weightByOrder.get(String(o.id)); return w && w.grams > 0 ? '<strong>' + fmtWeight(w.grams) + '</strong>' + (w.missing ? ' <small style="color:var(--text-muted);">(partial)</small>' : '') : '—'; })()}</td>
                   <td><strong>₹${Number(o.total_amount || 0)}</strong></td>
                   <td class="mono">${escapeHtml(o.payment_id || '—')}</td>
                   <td><span class="${badgeClass}">${escapeHtml(payStatus.toUpperCase())}</span></td>
                 </tr>
               `;
             }).join('')
-          : '<tr><td colspan="9">No customer orders yet.</td></tr>';
+          : '<tr><td colspan="10">No customer orders yet.</td></tr>';
       }
     }
 
@@ -959,6 +1001,7 @@
           price: Number(document.getElementById('price').value),
           stock: Number(document.getElementById('stock').value),
           mrp: document.getElementById('mrp').value ? Number(document.getElementById('mrp').value) : null,
+          weight_grams: document.getElementById('weight').value ? Number(document.getElementById('weight').value) : null,
           is_top_selling: document.getElementById('is-top').checked,
           description: document.getElementById('description').value.trim() || null,
           image_url: uploaded ? uploaded.url : null,
@@ -970,7 +1013,7 @@
         if (uploaded) { try { await removeProductImage(uploaded.url); } catch (_) {} }
         productStatus.style.color = '#b91c1c';
         let msg = err && err.message ? err.message : String(err);
-        if (/(description|mrp|is_top_selling|image_url)/i.test(msg) && /column/i.test(msg)) {
+        if (/(description|mrp|is_top_selling|image_url|weight_grams)/i.test(msg) && /column/i.test(msg)) {
           msg += ' — run the latest SQL from the instructions (adds the missing column).';
         }
         productStatus.textContent = 'Error: ' + msg;
@@ -1075,6 +1118,7 @@
       document.getElementById('e-price').value = p.price ?? '';
       document.getElementById('e-stock').value = p.stock ?? 0;
       document.getElementById('e-mrp').value = p.mrp ?? '';
+      document.getElementById('e-weight').value = p.weight_grams ?? '';
       document.getElementById('e-description').value = p.description || '';
       document.getElementById('e-active').checked = Boolean(p.is_active);
       document.getElementById('e-top').checked = Boolean(p.is_top_selling);
@@ -1138,6 +1182,7 @@
           price: Number(document.getElementById('e-price').value),
           stock: Number(document.getElementById('e-stock').value),
           mrp: document.getElementById('e-mrp').value ? Number(document.getElementById('e-mrp').value) : null,
+          weight_grams: document.getElementById('e-weight').value ? Number(document.getElementById('e-weight').value) : null,
           is_top_selling: document.getElementById('e-top').checked,
           description: document.getElementById('e-description').value.trim() || null,
           is_active: document.getElementById('e-active').checked,
@@ -1153,7 +1198,7 @@
         if (uploaded) { try { await removeProductImage(uploaded.url); } catch (_) {} }
         editStatus.style.color = '#b91c1c';
         let msg = err && err.message ? err.message : String(err);
-        if (/(description|mrp|is_top_selling|image_url)/i.test(msg) && /column/i.test(msg)) {
+        if (/(description|mrp|is_top_selling|image_url|weight_grams)/i.test(msg) && /column/i.test(msg)) {
           msg += ' — run the latest SQL from the instructions (adds the missing column).';
         }
         editStatus.textContent = 'Error: ' + msg;
@@ -1166,6 +1211,13 @@
       productStatus.textContent = 'Product updated!';
       await loadDashboardData();
     });
+
+    // Check for new orders every minute while the dashboard is open.
+    setInterval(async () => {
+      if (document.hidden || dashboardView.style.display !== 'block' || lastOrderCount === null) return;
+      const { count, error } = await supabase.from('orders').select('id', { count: 'exact', head: true });
+      if (!error && count != null && count > lastOrderCount) await loadDashboardData({ quiet: true });
+    }, 60000);
 
     syncSession();
   </script>
