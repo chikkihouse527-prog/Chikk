@@ -81,6 +81,14 @@
     .status-msg { font-size: 13px; margin-top: 10px; color: #b91c1c; }
     .status-ok { color: #15803d; }
 
+    .field-title { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--text-muted); }
+    select {
+      width: 100%; padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--border);
+      border-radius: 8px; font-size: 14px; background: #fff; color: var(--text-main);
+    }
+    .form-grid select { margin-bottom: 0; }
+    .cat-add { display: flex; gap: 8px; flex-wrap: wrap; }
+    .cat-add input { flex: 1; min-width: 200px; margin-bottom: 0; }
     textarea {
       width: 100%; padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--border);
       border-radius: 8px; font-size: 14px; resize: vertical; min-height: 80px;
@@ -175,6 +183,23 @@
     <!-- Stock alerts -->
     <div id="stock-alerts"></div>
 
+    <!-- Categories -->
+    <div class="panel">
+      <h3>Categories</h3>
+      <form id="cat-form" class="cat-add">
+        <input type="text" id="cat-name" maxlength="40" placeholder="New category name, e.g. Jaggery Sweets" aria-label="New category name" required />
+        <input type="file" id="cat-image" accept="image/png,image/jpeg,image/webp" aria-label="Category picture (optional)" style="max-width:280px;" />
+        <button type="submit">Add Category</button>
+      </form>
+      <input type="file" id="cat-image-change" accept="image/png,image/jpeg,image/webp" hidden aria-label="Change category picture" />
+      <p style="font-size:12px;color:var(--text-muted);margin:6px 0 0;">The picture shows on the shop's "Our Snacks!" row. Square photos look best.</p>
+      <p id="cat-status" class="status-msg"></p>
+      <table style="margin-top:8px;">
+        <thead><tr><th>Picture</th><th>Category</th><th>Products</th><th>Action</th></tr></thead>
+        <tbody id="cat-tbody"><tr><td colspan="4">Loading...</td></tr></tbody>
+      </table>
+    </div>
+
     <!-- Add Product -->
     <div class="panel">
       <h3>Add New Product</h3>
@@ -185,7 +210,7 @@
         </div>
         <div>
           <label for="category">Category</label>
-          <input type="text" id="category" placeholder="Peanut / Sesame" />
+          <select id="category"><option value="">— No category —</option></select>
         </div>
         <div>
           <label for="price">Price (₹)</label>
@@ -208,6 +233,10 @@
           <label for="description">Description</label>
           <textarea id="description" maxlength="1000" placeholder="Short description shown to customers (ingredients, weight, taste...)"></textarea>
         </div>
+        <div class="full-row check-row">
+          <input type="checkbox" id="is-top" />
+          <label for="is-top">Pin to "Top Selling Snacks" on the shop</label>
+        </div>
         <button type="submit" id="product-submit">Add Product</button>
       </form>
       <p id="product-status" class="status-msg status-ok"></p>
@@ -226,7 +255,7 @@
           <textarea id="b-subtitle" maxlength="400" placeholder="Small-batch peanut, sesame, cashew..."></textarea>
         </div>
         <div class="full-row">
-          <label>Banner Background Image (optional)</label>
+          <div class="field-title">Banner Background Image (optional)</div>
           <img id="b-current-img" class="thumb img-preview" alt="Current banner image" style="width:160px;height:64px;" hidden />
           <div class="check-row" id="b-remove-row" style="margin-top:8px;" hidden>
             <input type="checkbox" id="b-remove-img" />
@@ -307,7 +336,7 @@
         </div>
         <div>
           <label for="e-category">Category</label>
-          <input type="text" id="e-category" />
+          <select id="e-category"><option value="">— No category —</option></select>
         </div>
         <div>
           <label for="e-price">Price (₹)</label>
@@ -326,7 +355,7 @@
           <textarea id="e-description" maxlength="1000"></textarea>
         </div>
         <div class="full-row">
-          <label>Current Image</label>
+          <div class="field-title">Current Image</div>
           <img id="e-current-img" class="thumb img-preview" alt="Current product image" hidden />
           <span id="e-no-img" style="font-size:13px;color:var(--text-muted);">No image yet.</span>
           <div class="check-row" id="e-remove-row" style="margin-top:8px;" hidden>
@@ -336,6 +365,10 @@
           <label for="e-image" style="margin-top:8px;">Replace image (optional)</label>
           <input type="file" id="e-image" accept="image/png,image/jpeg,image/webp" />
           <img id="e-preview" class="thumb img-preview" alt="New image preview" hidden />
+        </div>
+        <div class="full-row check-row">
+          <input type="checkbox" id="e-top" />
+          <label for="e-top">Pin to "Top Selling Snacks" on the shop</label>
         </div>
         <div class="full-row check-row">
           <input type="checkbox" id="e-active" />
@@ -437,6 +470,221 @@
       document.getElementById('b-remove-img').checked = false;
     }
 
+    // ---------- Category manager ----------
+    let categories = [];
+    let latestProducts = [];
+    let editingCatId = null;
+    const catKey = (c) => String(c || '').trim().toLowerCase();
+    const catTbody = document.getElementById('cat-tbody');
+    const catStatus = document.getElementById('cat-status');
+
+    function catMsg(msg, ok) {
+      catStatus.style.color = ok ? '#15803d' : '#b91c1c';
+      catStatus.textContent = msg;
+    }
+
+    function fillCategorySelects() {
+      for (const id of ['category', 'e-category']) {
+        const sel = document.getElementById(id);
+        const keep = sel.value;
+        sel.innerHTML = '<option value="">— No category —</option>' +
+          categories.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join('');
+        sel.value = keep;
+      }
+    }
+
+    function setCategoryValue(sel, val) {
+      const v = String(val || '').trim();
+      if (v && ![...sel.options].some(o => catKey(o.value) === catKey(v))) sel.add(new Option(v, v));
+      const match = [...sel.options].find(o => catKey(o.value) === catKey(v));
+      sel.value = match ? match.value : '';
+    }
+
+    function renderCategoryTable() {
+      if (!categories.length) {
+        catTbody.innerHTML = '<tr><td colspan="4">No categories yet. Add your first one above.</td></tr>';
+        return;
+      }
+      catTbody.innerHTML = categories.map(c => {
+        const count = latestProducts.filter(p => catKey(p.category) === catKey(c.name)).length;
+        const id = escapeHtml(c.id);
+        const pic = c.image_url
+          ? `<img class="thumb" src="${escapeHtml(c.image_url)}" alt="${escapeHtml(c.name)}" loading="lazy" />`
+          : '<span style="color:var(--text-muted);">—</span>';
+        if (String(c.id) === String(editingCatId)) {
+          return `<tr>
+            <td>${pic}</td>
+            <td><input type="text" class="cat-edit-input" value="${escapeHtml(c.name)}" maxlength="40" style="margin:0;" aria-label="Category name" /></td>
+            <td>${count}</td>
+            <td><div class="actions">
+              <button type="button" data-cat-save="${id}">Save</button>
+              <button type="button" class="secondary" data-cat-cancel="${id}">Cancel</button>
+            </div></td></tr>`;
+        }
+        return `<tr>
+          <td>${pic}</td>
+          <td><strong>${escapeHtml(c.name)}</strong></td>
+          <td>${count}</td>
+          <td><div class="actions">
+            <button type="button" class="edit" data-cat-rename="${id}">Rename</button>
+            <button type="button" class="secondary" data-cat-image="${id}">${c.image_url ? 'Change picture' : 'Add picture'}</button>
+            <button type="button" class="danger" data-cat-delete="${id}">Delete</button>
+          </div></td></tr>`;
+      }).join('');
+      const inp = catTbody.querySelector('.cat-edit-input');
+      if (inp) { inp.focus(); inp.select(); }
+    }
+
+    async function loadCategories() {
+      const { data, error } = await supabase.from('categories').select('*').order('name', { ascending: true });
+      if (error) {
+        categories = [];
+        catMsg('Could not load categories: ' + error.message + ' — run the categories SQL from the instructions.');
+        fillCategorySelects(); renderCategoryTable();
+        return;
+      }
+      categories = data || [];
+      // Categories already typed on existing products are added to the list automatically.
+      const known = new Set(categories.map(c => catKey(c.name)));
+      const missing = new Map();
+      latestProducts.forEach(p => {
+        const k = catKey(p.category);
+        if (k && !known.has(k) && !missing.has(k)) missing.set(k, String(p.category).trim());
+      });
+      if (missing.size) {
+        const { error: e2 } = await supabase.from('categories').insert([...missing.values()].map(name => ({ name })));
+        if (!e2) {
+          const r = await supabase.from('categories').select('*').order('name', { ascending: true });
+          if (r.data) categories = r.data;
+        }
+      }
+      fillCategorySelects();
+      renderCategoryTable();
+    }
+
+    document.getElementById('cat-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('cat-name');
+      const name = input.value.trim().replace(/\s+/g, ' ');
+      if (!name) return;
+      if (categories.some(c => catKey(c.name) === catKey(name))) { catMsg('"' + name + '" already exists.'); return; }
+      const fileInput = document.getElementById('cat-image');
+      const file = fileInput.files && fileInput.files[0];
+      let uploaded = null;
+      try {
+        if (file) { catMsg('Uploading picture...', true); uploaded = await uploadProductImage(file); }
+        const { error } = await supabase.from('categories').insert([{ name, image_url: uploaded ? uploaded.url : null }]);
+        if (error) throw error;
+      } catch (err) {
+        if (uploaded) { try { await removeProductImage(uploaded.url); } catch (_) {} }
+        catMsg('Error: ' + catHint(err));
+        return;
+      }
+      input.value = ''; fileInput.value = '';
+      catMsg('Category "' + name + '" added.', true);
+      await loadCategories();
+    });
+
+    function catHint(err) {
+      let msg = err && err.message ? err.message : String(err);
+      if (/image_url/i.test(msg) && /column/i.test(msg)) msg += ' — run the latest SQL from the instructions (adds the image_url column to categories).';
+      return msg;
+    }
+
+    // Change / add the picture of an existing category
+    let pictureCatId = null;
+    const catImageChange = document.getElementById('cat-image-change');
+    catImageChange.addEventListener('change', async () => {
+      const file = catImageChange.files && catImageChange.files[0];
+      const cat = categories.find(c => String(c.id) === String(pictureCatId));
+      catImageChange.value = '';
+      if (!file || !cat) return;
+      let uploaded = null;
+      try {
+        catMsg('Uploading picture...', true);
+        uploaded = await uploadProductImage(file);
+        const { error } = await supabase.from('categories').update({ image_url: uploaded.url }).eq('id', cat.id);
+        if (error) throw error;
+        if (cat.image_url) { try { await removeProductImage(cat.image_url); } catch (_) {} }
+      } catch (err) {
+        if (uploaded) { try { await removeProductImage(uploaded.url); } catch (_) {} }
+        catMsg('Error: ' + catHint(err));
+        return;
+      }
+      catMsg('Picture updated for "' + cat.name + '".', true);
+      await loadCategories();
+    });
+
+    async function saveCategoryRename(id) {
+      const cat = categories.find(c => String(c.id) === String(id));
+      const input = catTbody.querySelector('.cat-edit-input');
+      if (!cat || !input) return;
+      const newName = input.value.trim().replace(/\s+/g, ' ');
+      if (!newName) { catMsg('Category name cannot be empty.'); return; }
+      if (newName === cat.name) { editingCatId = null; renderCategoryTable(); return; }
+
+      const affected = latestProducts.filter(p => catKey(p.category) === catKey(cat.name)).map(p => p.id);
+      const other = categories.find(c => String(c.id) !== String(id) && catKey(c.name) === catKey(newName));
+      try {
+        if (other) {
+          if (!confirm('"' + other.name + '" already exists. Merge "' + cat.name + '" into it? ' + affected.length + ' product(s) will move to "' + other.name + '".')) return;
+          if (affected.length) {
+            const { error } = await supabase.from('products').update({ category: other.name }).in('id', affected);
+            if (error) throw error;
+          }
+          const { error } = await supabase.from('categories').delete().eq('id', cat.id);
+          if (error) throw error;
+          if (cat.image_url) { try { await removeProductImage(cat.image_url); } catch (_) {} }
+        } else {
+          const { error } = await supabase.from('categories').update({ name: newName }).eq('id', cat.id);
+          if (error) throw error;
+          if (affected.length) {
+            const { error: e2 } = await supabase.from('products').update({ category: newName }).in('id', affected);
+            if (e2) throw e2;
+          }
+        }
+      } catch (err) { catMsg('Error: ' + (err && err.message ? err.message : err)); return; }
+      editingCatId = null;
+      catMsg(other ? 'Merged into "' + other.name + '".' : 'Renamed to "' + newName + '" (' + affected.length + ' product(s) updated).', true);
+      await loadDashboardData();
+    }
+
+    async function deleteCategory(id) {
+      const cat = categories.find(c => String(c.id) === String(id));
+      if (!cat) return;
+      const affected = latestProducts.filter(p => catKey(p.category) === catKey(cat.name)).map(p => p.id);
+      const msg = affected.length
+        ? 'Delete "' + cat.name + '"? ' + affected.length + ' product(s) will become "No category".'
+        : 'Delete "' + cat.name + '"?';
+      if (!confirm(msg)) return;
+      try {
+        if (affected.length) {
+          const { error } = await supabase.from('products').update({ category: null }).in('id', affected);
+          if (error) throw error;
+        }
+        const { error } = await supabase.from('categories').delete().eq('id', cat.id);
+        if (error) throw error;
+        if (cat.image_url) { try { await removeProductImage(cat.image_url); } catch (_) {} }
+      } catch (err) { catMsg('Error: ' + (err && err.message ? err.message : err)); return; }
+      catMsg('Category "' + cat.name + '" deleted.', true);
+      await loadDashboardData();
+    }
+
+    catTbody.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.catRename) { editingCatId = b.dataset.catRename; renderCategoryTable(); }
+      else if (b.dataset.catCancel) { editingCatId = null; renderCategoryTable(); }
+      else if (b.dataset.catSave) { saveCategoryRename(b.dataset.catSave); }
+      else if (b.dataset.catDelete) { deleteCategory(b.dataset.catDelete); }
+      else if (b.dataset.catImage) { pictureCatId = b.dataset.catImage; catImageChange.click(); }
+    });
+    catTbody.addEventListener('keydown', (e) => {
+      if (!e.target.classList.contains('cat-edit-input')) return;
+      if (e.key === 'Enter') { e.preventDefault(); saveCategoryRename(editingCatId); }
+      if (e.key === 'Escape') { editingCatId = null; renderCategoryTable(); }
+    });
+
     const LOW_STOCK = 5;
     function stockBadge(stock) {
       const n = Number(stock ?? 0);
@@ -514,13 +762,15 @@
         products.forEach(p => productsById.set(String(p.id), p));
         renderStockAlerts(products);
         loadBestSellers(products);
+        latestProducts = products;
+        loadCategories();
         document.getElementById('products-tbody').innerHTML = products.length
           ? products.map(p => `
               <tr>
                 <td>${p.image_url
                   ? `<img class="thumb" src="${escapeHtml(p.image_url)}" alt="${escapeHtml(p.title)}" loading="lazy" />`
                   : '<span style="color:var(--text-muted);">—</span>'}</td>
-                <td><strong>${escapeHtml(p.title)}</strong>${p.description ? `<span class="desc" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</span>` : ''}</td>
+                <td><strong>${escapeHtml(p.title)}</strong>${p.is_top_selling ? ' <span class="badge" style="background:#fef3c7;color:#92400e;">★ Top</span>' : ''}${p.description ? `<span class="desc" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</span>` : ''}</td>
                 <td>${escapeHtml(p.category || '-')}</td>
                 <td>₹${Number(p.price || 0)}${Number(p.mrp) > Number(p.price) ? `<br><small style="color:var(--text-muted);text-decoration:line-through;">₹${Number(p.mrp)}</small>` : ''}</td>
                 <td>${stockBadge(p.stock)}</td>
@@ -677,6 +927,7 @@
           price: Number(document.getElementById('price').value),
           stock: Number(document.getElementById('stock').value),
           mrp: document.getElementById('mrp').value ? Number(document.getElementById('mrp').value) : null,
+          is_top_selling: document.getElementById('is-top').checked,
           description: document.getElementById('description').value.trim() || null,
           image_url: uploaded ? uploaded.url : null,
           is_active: true
@@ -687,8 +938,8 @@
         if (uploaded) { try { await removeProductImage(uploaded.url); } catch (_) {} }
         productStatus.style.color = '#b91c1c';
         let msg = err && err.message ? err.message : String(err);
-        if (/(description|mrp)/i.test(msg) && /column/i.test(msg)) {
-          msg += ' — run the SQL from the instructions (adds the description and mrp columns).';
+        if (/(description|mrp|is_top_selling|image_url)/i.test(msg) && /column/i.test(msg)) {
+          msg += ' — run the latest SQL from the instructions (adds the missing column).';
         }
         productStatus.textContent = 'Error: ' + msg;
         submitBtn.disabled = false;
@@ -788,12 +1039,13 @@
       if (!p) return;
       editingId = String(id);
       document.getElementById('e-title').value = p.title || '';
-      document.getElementById('e-category').value = p.category || '';
+      setCategoryValue(document.getElementById('e-category'), p.category);
       document.getElementById('e-price').value = p.price ?? '';
       document.getElementById('e-stock').value = p.stock ?? 0;
       document.getElementById('e-mrp').value = p.mrp ?? '';
       document.getElementById('e-description').value = p.description || '';
       document.getElementById('e-active').checked = Boolean(p.is_active);
+      document.getElementById('e-top').checked = Boolean(p.is_top_selling);
       const cur = document.getElementById('e-current-img');
       if (p.image_url) { cur.src = p.image_url; cur.hidden = false; }
       else { cur.removeAttribute('src'); cur.hidden = true; }
@@ -854,6 +1106,7 @@
           price: Number(document.getElementById('e-price').value),
           stock: Number(document.getElementById('e-stock').value),
           mrp: document.getElementById('e-mrp').value ? Number(document.getElementById('e-mrp').value) : null,
+          is_top_selling: document.getElementById('e-top').checked,
           description: document.getElementById('e-description').value.trim() || null,
           is_active: document.getElementById('e-active').checked,
           image_url: newUrl
@@ -868,8 +1121,8 @@
         if (uploaded) { try { await removeProductImage(uploaded.url); } catch (_) {} }
         editStatus.style.color = '#b91c1c';
         let msg = err && err.message ? err.message : String(err);
-        if (/(description|mrp)/i.test(msg) && /column/i.test(msg)) {
-          msg += ' — run the SQL from the instructions (adds the description and mrp columns).';
+        if (/(description|mrp|is_top_selling|image_url)/i.test(msg) && /column/i.test(msg)) {
+          msg += ' — run the latest SQL from the instructions (adds the missing column).';
         }
         editStatus.textContent = 'Error: ' + msg;
         saveBtn.disabled = false;
