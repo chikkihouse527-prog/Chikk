@@ -87,6 +87,8 @@
       border-radius: 8px; font-size: 14px; background: #fff; color: var(--text-main);
     }
     .form-grid select { margin-bottom: 0; }
+    #dl-form .form-grid { grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); }
+    #dl-form select { text-overflow: ellipsis; }
     .cat-add { display: flex; gap: 8px; flex-wrap: wrap; }
     .cat-add input { flex: 1; min-width: 200px; margin-bottom: 0; }
     textarea {
@@ -253,49 +255,18 @@
 
     <!-- Delivery Settings -->
     <div class="panel" id="delivery-panel">
-      <h3>Delivery Settings</h3>
-      <p style="margin:-8px 0 12px;font-size:13px;color:var(--text-muted);">Customers only see one line, "Delivery Charges". The courier prices below stay private. Delivery is worked out from each product's pack weight &times; quantity and the customer's PIN code.</p>
+      <h3>Delivery Charge</h3>
+      <p style="margin:-8px 0 12px;font-size:13px;color:var(--text-muted);">Customers see one line, "Delivery Charges". It is the price per kg &times; the order's total weight, rounded up to the next kg: up to 1 kg = 1&times; price, up to 2 kg = 2&times;, and so on. Weight = each product's pack weight &times; quantity.</p>
       <div id="dl-warn" class="status-msg"></div>
       <form id="dl-form">
-        <div class="form-grid">
+        <div class="form-grid" style="grid-template-columns:minmax(220px,320px);">
           <div>
-            <label for="dl-origin">Shop PIN code (dispatch from)</label>
-            <input type="text" id="dl-origin" inputmode="numeric" maxlength="6" placeholder="e.g. 625001" />
-          </div>
-          <div>
-            <label for="dl-len">Same-area (local) = first N PIN digits match</label>
-            <select id="dl-len"><option>2</option><option selected>3</option><option>4</option><option>5</option></select>
-          </div>
-          <div>
-            <label for="dl-strategy">Courier choice</label>
-            <select id="dl-strategy"><option value="lowest">Lowest valid rate (automatic)</option></select>
-          </div>
-          <div>
-            <label for="dl-over">Orders over the biggest weight slab</label>
-            <select id="dl-over">
-              <option value="block">Block checkout (ask customer to split)</option>
-              <option value="split">Split into several parcels</option>
-              <option value="extra_kg">Biggest slab + extra price per kg</option>
-            </select>
-          </div>
-          <div class="full-row">
-            <label for="dl-state">Your state's PIN prefixes (comma separated) &mdash; "within state" rate</label>
-            <input type="text" id="dl-state" placeholder="e.g. 60,61,62,63,64" />
-            <button type="button" id="dl-tn" class="edit" style="margin-top:6px;">Use Tamil Nadu (60–64)</button>
-          </div>
-          <div class="full-row">
-            <label for="dl-excl">Prefixes to treat as another state (optional)</label>
-            <input type="text" id="dl-excl" placeholder="e.g. 605 (Puducherry shares 605 with Villupuram)" />
+            <label for="dl-perkg">Delivery charge per kg (&#8377;)</label>
+            <input type="number" id="dl-perkg" min="0" step="0.01" placeholder="90" />
           </div>
         </div>
-        <div style="overflow-x:auto;margin-top:14px;">
-          <table id="dl-rates" style="min-width:640px;">
-            <thead><tr id="dl-rates-head"><th>Courier / Area</th></tr></thead>
-            <tbody id="dl-rates-body"><tr><td>Loading...</td></tr></tbody>
-          </table>
-        </div>
-        <p style="font-size:12px;color:var(--text-muted);">Rates are in &#8377; for a parcel up to that weight. "Extra / kg" is only used when over-weight is set to "Biggest slab + extra price per kg".</p>
-        <div class="modal-actions" style="margin-top:10px;"><button type="submit" id="dl-save">Save Delivery Settings</button></div>
+        <p id="dl-example" style="font-size:13px;color:var(--text-muted);"></p>
+        <div class="modal-actions" style="margin-top:10px;"><button type="submit" id="dl-save">Save Delivery Charge</button></div>
       </form>
       <p id="dl-status" class="status-msg status-ok"></p>
     </div>
@@ -374,7 +345,7 @@
             <th>Delivery Address</th>
             <th>Items</th>
             <th>Total Weight</th>
-            <th>Delivery (internal)</th>
+            <th>Delivery Charge</th>
             <th>Amount</th>
             <th>Payment ID</th>
             <th>Payment Status</th>
@@ -951,7 +922,7 @@
                   <td class="items-cell">${escapeHtml((itemsByOrder.get(String(o.id)) || []).join(', ') || '—')}</td>
                   <td>${(() => { const w = weightByOrder.get(String(o.id)); return w && w.grams > 0 ? '<strong>' + fmtWeight(w.grams) + '</strong>' + (w.missing ? ' <small style="color:var(--text-muted);">(partial)</small>' : '') : '—'; })()}</td>
                   <td style="min-width:150px;white-space:normal;font-size:12px;">${o.delivery_charge != null
-                    ? '<strong>₹' + Number(o.delivery_charge).toFixed(2) + '</strong><br>' + escapeHtml([o.delivery_zone, o.courier_service, (o.parcels > 1 ? o.parcels + ' parcels' : ''), o.delivery_pin ? 'PIN ' + o.delivery_pin : ''].filter(Boolean).join(' · '))
+                    ? '<strong>₹' + Number(o.delivery_charge).toFixed(2) + '</strong><br>' + escapeHtml([o.package_weight_grams ? fmtWeight(o.package_weight_grams) : '', o.delivery_pin ? 'PIN ' + o.delivery_pin : ''].filter(Boolean).join(' · '))
                     : '—'}${o.amount_mismatch ? '<br><span class="badge pending" title="Amount paid differs from the amount calculated by the server (or it could not be calculated). Check before shipping.">⚠ CHECK AMOUNT</span>' : ''}</td>
                   <td><strong>₹${Number(o.total_amount || 0)}</strong>${o.subtotal_amount != null ? '<br><small style="color:var(--text-muted);">₹' + Number(o.subtotal_amount).toFixed(2) + ' + ₹' + Number(o.delivery_charge || 0).toFixed(2) + ' delivery</small>' : ''}</td>
                   <td class="mono">${escapeHtml(o.payment_id || '—')}</td>
@@ -1117,103 +1088,46 @@
     });
 
 
-    // ---------- Delivery settings ----------
-    let dlRates = [];           // rows from delivery_rates
-    let dlLoaded = false, dlOriginSaved = '';
-    const dlKey = (r) => r.service + '|' + r.zone;
-    const dlZoneLabel = { local: 'Local', state: 'Within state', other: 'Other states' };
-    const dlSlabLabel = (g) => g >= 1000 ? (g / 1000) + ' kg' : g + ' g';
-
+    // ---------- Delivery charge (price per kg) ----------
     function updateDeliveryWarn() {
       const w = document.getElementById('dl-warn');
       if (!w) return;
       const msgs = [];
-      if (dlLoaded && !/^[1-9][0-9]{5}$/.test(dlOriginSaved)) msgs.push('Set your shop PIN code and save. Until then customers cannot check out (delivery cannot be calculated).');
-      if (window.__noWeightCount) msgs.push(window.__noWeightCount + ' active product(s) have no pack weight, so they add no delivery charge. Edit them and add the weight in grams.');
+      if (window.__noWeightCount) msgs.push(window.__noWeightCount + ' active product(s) have no pack weight, so they add no weight to the delivery charge. Edit them and add the weight in grams.');
       w.innerHTML = msgs.map(m => '⚠ ' + escapeHtml(m)).join('<br>');
     }
+    function updateDlExample() {
+      const v = parseFloat(document.getElementById('dl-perkg').value);
+      document.getElementById('dl-example').textContent = Number.isFinite(v)
+        ? 'Example: up to 1 kg → ₹' + v.toFixed(2) + ', up to 2 kg → ₹' + (v * 2).toFixed(2) + ', up to 3 kg → ₹' + (v * 3).toFixed(2)
+        : '';
+    }
+    document.getElementById('dl-perkg').addEventListener('input', updateDlExample);
 
     async function loadDelivery() {
       const st = document.getElementById('dl-status');
-      const [sRes, rRes] = await Promise.all([
-        supabase.from('delivery_settings').select('*').eq('id', 1).maybeSingle(),
-        supabase.from('delivery_rates').select('*').order('service').order('zone').order('up_to_grams')
-      ]);
-      if (sRes.error || rRes.error) {
+      const { data, error } = await supabase.from('delivery_settings').select('per_kg_paise').eq('id', 1).maybeSingle();
+      if (error) {
         st.style.color = '#b91c1c';
-        st.textContent = 'Could not load delivery settings: ' + (sRes.error || rRes.error).message + ' — run the delivery SQL first.';
+        st.textContent = 'Could not load delivery charge: ' + error.message + ' — run the delivery SQL first.';
         return;
       }
-      const s = sRes.data || {};
-      dlRates = rRes.data || [];
-      dlLoaded = true;
-      dlOriginSaved = s.origin_pin || '';
-      document.getElementById('dl-origin').value = s.origin_pin || '';
-      document.getElementById('dl-len').value = String(s.local_prefix_len || 3);
-      document.getElementById('dl-over').value = s.overweight_mode || 'block';
-      document.getElementById('dl-state').value = (s.home_state_prefixes || []).join(',');
-      document.getElementById('dl-excl').value = (s.excluded_prefixes || []).join(',');
-      const services = [...new Set(dlRates.map(r => r.service))];
-      const sel = document.getElementById('dl-strategy');
-      sel.innerHTML = '<option value="lowest">Lowest valid rate (automatic)</option>' + services.map(n => `<option value="${escapeHtml(n)}">Prefer ${escapeHtml(n)} when available</option>`).join('');
-      sel.value = (s.strategy && (s.strategy === 'lowest' || services.includes(s.strategy))) ? s.strategy : 'lowest';
-
-      const slabs = [...new Set(dlRates.map(r => r.up_to_grams))].sort((a, b) => a - b);
-      const maxSlab = slabs[slabs.length - 1];
-      document.getElementById('dl-rates-head').innerHTML = '<th>Courier / Area</th>' + slabs.map(g => `<th>${dlSlabLabel(g)}</th>`).join('') + '<th>Extra / kg over ' + (maxSlab ? dlSlabLabel(maxSlab) : '') + '</th>';
-      const combos = [...new Set(dlRates.map(dlKey))];
-      document.getElementById('dl-rates-body').innerHTML = combos.map(k => {
-        const [svc, zone] = k.split('|');
-        const cells = slabs.map(g => {
-          const r = dlRates.find(x => dlKey(x) === k && x.up_to_grams === g);
-          return `<td><input type="number" min="0" step="0.01" style="width:90px;margin:0;" data-rate="${escapeHtml(k)}" data-g="${g}" value="${r ? (r.rate_paise / 100).toFixed(2) : ''}" aria-label="${escapeHtml(svc)} ${dlZoneLabel[zone]} ${dlSlabLabel(g)}" /></td>`;
-        }).join('');
-        const top = dlRates.find(x => dlKey(x) === k && x.up_to_grams === maxSlab);
-        const extra = `<td><input type="number" min="0" step="0.01" style="width:90px;margin:0;" data-extra="${escapeHtml(k)}" value="${top && top.extra_per_kg_paise != null ? (top.extra_per_kg_paise / 100).toFixed(2) : ''}" aria-label="${escapeHtml(svc)} ${dlZoneLabel[zone]} extra per kg" /></td>`;
-        return `<tr><td><strong>${escapeHtml(svc)}</strong><br><small>${dlZoneLabel[zone] || zone}</small></td>${cells}${extra}</tr>`;
-      }).join('') || '<tr><td>No rates found — run the delivery SQL.</td></tr>';
+      const paise = data && data.per_kg_paise != null ? data.per_kg_paise : 9000;
+      document.getElementById('dl-perkg').value = (paise / 100).toFixed(2);
+      updateDlExample();
       updateDeliveryWarn();
     }
-
-    document.getElementById('dl-tn').addEventListener('click', () => {
-      document.getElementById('dl-state').value = '60,61,62,63,64';
-    });
 
     document.getElementById('dl-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const st = document.getElementById('dl-status'), btn = document.getElementById('dl-save');
-      const origin = document.getElementById('dl-origin').value.trim();
-      const prefixes = (v) => v.split(',').map(x => x.trim()).filter(Boolean);
-      const state = prefixes(document.getElementById('dl-state').value);
-      const excl = prefixes(document.getElementById('dl-excl').value);
-      st.style.color = '#b91c1c';
-      if (!/^[1-9][0-9]{5}$/.test(origin)) { st.textContent = 'Enter a valid 6-digit shop PIN code.'; return; }
-      if ([...state, ...excl].some(x => !/^[0-9]{2,6}$/.test(x))) { st.textContent = 'PIN prefixes must be 2–6 digits, separated by commas.'; return; }
-
-      const rows = dlRates.map(r => {
-        const k = dlKey(r);
-        const rateIn = document.querySelector(`[data-rate="${CSS.escape(k)}"][data-g="${r.up_to_grams}"]`);
-        const extraIn = document.querySelector(`[data-extra="${CSS.escape(k)}"]`);
-        const maxG = Math.max(...dlRates.filter(x => dlKey(x) === k).map(x => x.up_to_grams));
-        const rate = Math.round(parseFloat(rateIn.value) * 100);
-        const ex = extraIn && extraIn.value !== '' && r.up_to_grams === maxG ? Math.round(parseFloat(extraIn.value) * 100) : null;
-        return { service: r.service, zone: r.zone, up_to_grams: r.up_to_grams, rate_paise: rate, extra_per_kg_paise: ex };
-      });
-      if (rows.some(r => !Number.isFinite(r.rate_paise) || r.rate_paise < 0)) { st.textContent = 'Every rate must be a number (₹).'; return; }
-      const over = document.getElementById('dl-over').value;
-      if (over === 'extra_kg' && !rows.some(r => r.extra_per_kg_paise)) { st.textContent = 'Enter an "Extra / kg" price for at least one courier, or choose another over-weight rule.'; return; }
-
+      const rupees = parseFloat(document.getElementById('dl-perkg').value);
+      if (!Number.isFinite(rupees) || rupees < 0) { st.style.color = '#b91c1c'; st.textContent = 'Enter the price per kg in ₹ (a number).'; return; }
       btn.disabled = true; st.style.color = ''; st.textContent = 'Saving...';
-      const a = await supabase.from('delivery_settings').upsert({
-        id: 1, origin_pin: origin, local_prefix_len: parseInt(document.getElementById('dl-len').value, 10),
-        strategy: document.getElementById('dl-strategy').value, overweight_mode: over,
-        home_state_prefixes: state, excluded_prefixes: excl
-      });
-      const b = a.error ? { error: null } : await supabase.from('delivery_rates').upsert(rows, { onConflict: 'service,zone,up_to_grams' });
+      const { error } = await supabase.from('delivery_settings').upsert({ id: 1, per_kg_paise: Math.round(rupees * 100) });
       btn.disabled = false;
-      const err = a.error || b.error;
-      if (err) { st.style.color = '#b91c1c'; st.textContent = 'Could not save: ' + err.message; return; }
-      st.style.color = ''; st.textContent = 'Delivery settings saved.';
+      if (error) { st.style.color = '#b91c1c'; st.textContent = 'Could not save: ' + error.message; return; }
+      st.textContent = 'Delivery charge saved.';
       await loadDelivery();
     });
 
